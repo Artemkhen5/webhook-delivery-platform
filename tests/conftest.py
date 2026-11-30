@@ -15,6 +15,10 @@ from wdp.main import app
 
 @pytest_asyncio.fixture
 async def test_engine() -> AsyncIterator[AsyncEngine]:
+    test_database_url = get_settings().database_url
+    if test_database_url is None:
+        raise RuntimeError("Set TEST_DATABASE_URL to run integration tests")
+
     engine = create_async_engine(
         get_settings().test_database_url,
         pool_pre_ping=True,
