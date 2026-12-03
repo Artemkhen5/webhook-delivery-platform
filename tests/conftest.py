@@ -97,7 +97,7 @@ async def endpoints(
         endpoints = [
             Endpoint(
                 account_id=TEST_ACCOUNT_ID,
-                url=f"http://test-{i}",
+                url=f"http://test-{i}/",
                 secret_encrypted=encrypt_secret(generate_secret()),
             )
             for i in range(10)

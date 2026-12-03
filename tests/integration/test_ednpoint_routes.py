@@ -1,12 +1,13 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.engine import url
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
 from wdp.api.dependencies import TEST_ACCOUNT_ID
-from wdp.db.models import Endpoint, EndpointSubscription
+from wdp.db.models import Endpoint, EndpointSubscription, Account
 
 
 @pytest.mark.asyncio
@@ -49,6 +50,26 @@ async def test_create_endpoint(
         saved_event_types = set(result.all())
 
     assert saved_event_types == {"order.created", "order.updated"}
+
+
+@pytest.mark.asyncio
+async def test_cannot_create_with_existing_url(
+        client: AsyncClient,
+        endpoints: list[Endpoint],
+) -> None:
+    endpoint = endpoints[0]
+
+    response = await client.post(
+        "/api/v1/endpoints/",
+        json={
+            "url": str(endpoint.url),
+            "event_types": ["order.created", "order.updated"],
+        }
+    )
+
+    assert response.status_code == 409
+    body = response.json()
+    assert body["detail"] == "Endpoint already exists"
 
 
 @pytest.mark.asyncio
@@ -109,6 +130,55 @@ async def test_partial_endpoint_edit(
     assert response.status_code == 200
     assert body["url"] == "https://test-url.com/"
     assert body["is_active"] == False
+
+
+@pytest.mark.asyncio
+async def test_cannot_update_another_accounts_endpoint(
+        client: AsyncClient,
+        test_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with test_session_factory() as session:
+        other_account = Account(
+            name="Other account",
+            api_key_hash="other-test-hash",
+        )
+        session.add(other_account)
+        await session.flush()
+
+        endpoint = Endpoint(
+            account_id=other_account.id,
+            url="https://other.example.com/webhook/",
+            secret_encrypted="test-encrypted-secret",
+        )
+        session.add(endpoint)
+        await session.commit()
+        endpoint_id = endpoint.id
+
+    response = await client.patch(
+        f"/api/v1/endpoints/{endpoint_id}",
+        json={"is_active": False},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Endpoint not found"
+
+    async with test_session_factory() as session:
+        saved_endpoint = await session.get(Endpoint, endpoint_id)
+
+    assert saved_endpoint is not None
+    assert saved_endpoint.is_active is True
+
+
+@pytest.mark.asyncio
+async def test_update_nonexistent_endpoint_returns_404(
+        client: AsyncClient,
+) -> None:
+    response = await client.patch(
+        f"/api/v1/endpoints/{uuid4()}",
+        json={"is_active": False},
+    )
+
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio
